@@ -27,6 +27,11 @@ mysqli_stmt_bind_param($stmt, 'i', $idPengguna);
 mysqli_stmt_execute($stmt);
 $pesananList = mysqli_fetch_all(mysqli_stmt_get_result($stmt), MYSQLI_ASSOC);
 
+// READ: data peralatan sewa
+$alatList = mysqli_fetch_all(mysqli_query($koneksi, 'SELECT id_alat, nama_alat, stok, harga_sewa, status FROM alat ORDER BY id_alat'), MYSQLI_ASSOC);
+$labelAlat = ['tersedia' => 'Tersedia', 'disewa' => 'Disewa'];
+$alatDisewa = count(array_filter($alatList, fn($a) => $a['status'] === 'disewa'));
+
 // angka ringkasan pada kartu statistik
 $aktif = $selesai = $pengeluaran = 0;
 foreach ($pesananList as $p) {
@@ -40,11 +45,23 @@ foreach ($pesananList as $p) {
     }
 }
 
+// WIDGET: jumlah data pada setiap tabel (COUNT)
+$widget = ['pengguna' => 'Pengguna', 'layanan' => 'Layanan', 'pesanan' => 'Pesanan', 'alat' => 'Alat', 'sewa_alat' => 'Sewa Alat'];
+$jumlahData = [];
+foreach ($widget as $tabel => $label) {
+    $hasil = mysqli_query($koneksi, "SELECT COUNT(*) FROM $tabel");
+    $jumlahData[$tabel] = mysqli_fetch_row($hasil)[0];
+}
+
 // pesan hasil proses CRUD (dikirim lewat URL oleh pesanan-proses.php dan pesanan-hapus.php)
 $pesanCrud = [
     'tambah' => ['Pesanan berhasil ditambahkan', 'sukses'],
     'ubah'   => ['Pesanan berhasil diubah', 'sukses'],
     'hapus'  => ['Pesanan berhasil dihapus', 'sukses'],
+    'alat-tambah' => ['Alat berhasil ditambahkan', 'sukses'],
+    'alat-ubah'   => ['Alat berhasil diubah', 'sukses'],
+    'alat-hapus'  => ['Alat berhasil dihapus', 'sukses'],
+    'alat-dipakai' => ['Alat tidak dapat dihapus karena sudah dipakai pada data sewa', 'error'],
     'kosong' => ['Lengkapi semua data pesanan dengan benar!', 'error'],
     'gagal'  => ['Proses gagal, silakan coba lagi', 'error'],
 ];
@@ -104,15 +121,30 @@ $notif = $pesanCrud[$_GET['pesan'] ?? ''] ?? null;
         </div>
         <div class="stat-card accent">
           <div class="label">Alat Disewa</div>
-          <div class="value" id="statAlat">0</div>
+          <div class="value"><?= $alatDisewa ?></div>
         </div>
+      </section>
+
+      <!-- ===== Widget: jumlah data pada setiap tabel ===== -->
+      <h2 class="widget-title">Ringkasan Data</h2>
+      <section class="widget-grid">
+        <?php foreach ($widget as $tabel => $label): ?>
+          <div class="widget">
+            <div class="widget-label">Total <?= $label ?></div>
+            <div class="widget-value"><?= $jumlahData[$tabel] ?></div>
+            <div class="widget-note">data pada tabel <?= $tabel ?></div>
+          </div>
+        <?php endforeach; ?>
       </section>
 
       <!-- ===== Data 1: Pesanan (CRUD) ===== -->
       <section class="panel" id="pesanan-panel">
         <div class="panel-head">
           <h2>Data Pesanan</h2>
-          <button class="btn btn-primary btn-sm" id="btnAddPesanan">+ Tambah Pesanan</button>
+          <div class="panel-tools">
+            <a href="laporan-pesanan.php" target="_blank" class="btn btn-outline btn-sm">Cetak PDF</a>
+            <button class="btn btn-primary btn-sm" id="btnAddPesanan">+ Tambah Pesanan</button>
+          </div>
         </div>
         <div class="table-wrap">
           <table class="data">
@@ -160,7 +192,31 @@ $notif = $pesanCrud[$_GET['pesan'] ?? ''] ?? null;
             <thead>
               <tr><th>Nama Alat</th><th>Stok</th><th>Harga / Hari</th><th>Status</th><th>Aksi</th></tr>
             </thead>
-            <tbody id="alatTableBody"></tbody>
+            <tbody>
+              <?php if (count($alatList) === 0): ?>
+                <tr class="empty-row"><td colspan="5">Belum ada data peralatan.</td></tr>
+              <?php endif; ?>
+              <?php foreach ($alatList as $a): ?>
+                <tr>
+                  <td><?= htmlspecialchars($a['nama_alat']) ?></td>
+                  <td><?= $a['stok'] ?></td>
+                  <td>Rp<?= number_format($a['harga_sewa'], 0, ',', '.') ?></td>
+                  <td><span class="badge <?= $a['status'] === 'tersedia' ? 'selesai' : 'proses' ?>"><?= $labelAlat[$a['status']] ?></span></td>
+                  <td class="row-actions">
+                    <button type="button" class="btn-edit-alat"
+                      data-id="<?= $a['id_alat'] ?>"
+                      data-nama="<?= htmlspecialchars($a['nama_alat']) ?>"
+                      data-stok="<?= $a['stok'] ?>"
+                      data-harga="<?= $a['harga_sewa'] ?>"
+                      data-status="<?= $a['status'] ?>">Edit</button>
+                    <form action="alat-hapus.php" method="post" onsubmit="return confirm('Hapus data alat ini?')">
+                      <input type="hidden" name="id_alat" value="<?= $a['id_alat'] ?>">
+                      <button type="submit" class="del">Hapus</button>
+                    </form>
+                  </td>
+                </tr>
+              <?php endforeach; ?>
+            </tbody>
           </table>
         </div>
       </section>
@@ -210,23 +266,23 @@ $notif = $pesanCrud[$_GET['pesan'] ?? ''] ?? null;
 <div class="modal-backdrop" id="alatModal">
   <div class="modal">
     <h3 id="alatModalTitle">Tambah Alat</h3>
-    <form id="alatForm">
-      <input type="hidden" id="alatId">
+    <form id="alatForm" action="alat-proses.php" method="post">
+      <input type="hidden" id="alatId" name="id_alat">
       <div class="field">
         <label for="alatNama">Nama Alat</label>
-        <input type="text" id="alatNama" placeholder="Contoh: Vacuum Cleaner" required>
+        <input type="text" id="alatNama" name="nama_alat" placeholder="Contoh: Vacuum Cleaner" required>
       </div>
       <div class="field">
         <label for="alatStok">Stok</label>
-        <input type="number" id="alatStok" min="0" value="1" required>
+        <input type="number" id="alatStok" name="stok" min="0" value="1" required>
       </div>
       <div class="field">
         <label for="alatHarga">Harga Sewa / Hari (Rp)</label>
-        <input type="number" id="alatHarga" min="0" step="1000" placeholder="25000" required>
+        <input type="number" id="alatHarga" name="harga_sewa" min="0" step="1000" placeholder="25000" required>
       </div>
       <div class="field">
         <label for="alatStatus">Status</label>
-        <select id="alatStatus" required>
+        <select id="alatStatus" name="status" required>
           <option value="tersedia">Tersedia</option>
           <option value="disewa">Disewa</option>
         </select>
@@ -242,6 +298,7 @@ $notif = $pesanCrud[$_GET['pesan'] ?? ''] ?? null;
 <script src="js/main.js"></script>
 <script src="js/dashboard.js"></script>
 <script src="js/pesanan.js"></script>
+<script src="js/alat.js"></script>
 <?php if ($notif): ?>
 <script>showToast(<?= json_encode($notif[0]) ?>, '<?= $notif[1] ?>', 3500);</script>
 <?php endif; ?>
